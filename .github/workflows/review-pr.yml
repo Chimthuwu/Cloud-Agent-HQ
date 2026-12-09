@@ -43,7 +43,7 @@ jobs:
       REVIEWER_PROFILE: ${{ github.event.inputs.reviewer_profile }}
       TASK_ID: ${{ github.event.inputs.task_id }}
       # Free local model - no API key, no credential in the runner.
-      OPENCODE_MODEL: ollama/qwen3.5-ci
+      OPENCODE_MODEL: ollama/qwen3.5-ci:latest
       OLLAMA_HOST: http://127.0.0.1:11434
       OLLAMA_CONTEXT_LENGTH: 32768
       CLOUD_AGENT_HQ_PAT: ${{ secrets.CLOUD_AGENT_HQ_PAT }}

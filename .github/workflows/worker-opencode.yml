@@ -48,7 +48,7 @@ jobs:
       # Task payload travels as an env var, never spliced into JS source.
       TASK_JSON: ${{ github.event.inputs.task_json }}
       # Free local model - no API key, no credential in the runner.
-      OPENCODE_MODEL: ollama/qwen3.5-ci
+      OPENCODE_MODEL: ollama/qwen3.5-ci:latest
       OLLAMA_HOST: http://127.0.0.1:11434
       OLLAMA_CONTEXT_LENGTH: 32768
     steps:
@@ -159,6 +159,48 @@ jobs:
           name: execution-report
           path: execution-report.json
           if-no-files-found: ignore
+
+      - name: Trigger independent review
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let report = {};
+            try {
+              report = JSON.parse(fs.readFileSync('execution-report.json', 'utf8'));
+            } catch (err) {
+              core.warning('No execution report: ' + err.message);
+              return;
+            }
+
+            const prNumber = report.pr_number || 0;
+            if (!prNumber) {
+              core.warning('No pull request was created - skipping review');
+              return;
+            }
+
+            const [owner, repo] = '${{ github.event.inputs.repository }}'.split('/');
+            if (!owner || !repo) {
+              core.warning('Could not parse target repository');
+              return;
+            }
+
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'review-pr.yml',
+              ref: 'main',
+              inputs: {
+                pr_number: String(prNumber),
+                repository_owner: owner,
+                repository_name: repo,
+                reviewer_profile: 'opencode',
+                task_id: report.task_id || '${{ github.event.inputs.task_id }}'
+              }
+            });
+
+            core.info(`Triggered independent review for PR #${prNumber}`);
 
       - name: Update tracking issue
         if: always()

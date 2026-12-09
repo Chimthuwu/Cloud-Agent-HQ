@@ -17,6 +17,25 @@ if [[ -z "$TASK_JSON_FILE" || -z "$WORKSPACE" || -z "$REPORT_OUTPUT" ]]; then
     exit 1
 fi
 
+# Normalise MSYS-style paths (/z/folder) to native ones (Z:/folder): the native
+# Windows binaries used here (jq, git, opencode) cannot open /z/... paths.
+to_native_path() {
+    local candidate="$1"
+    if [[ "$candidate" =~ ^/([a-zA-Z])/(.*)$ ]]; then
+        printf '%s:/%s' "${BASH_REMATCH[1]^^}" "${BASH_REMATCH[2]}"
+    else
+        printf '%s' "$candidate"
+    fi
+}
+TASK_JSON_FILE="$(to_native_path "$TASK_JSON_FILE")"
+WORKSPACE="$(to_native_path "$WORKSPACE")"
+REPORT_OUTPUT="$(to_native_path "$REPORT_OUTPUT")"
+
+if [[ ! -f "$TASK_JSON_FILE" ]]; then
+    echo "Task file not found: $TASK_JSON_FILE" >&2
+    exit 1
+fi
+
 TASK_ID=$(jq -r '.task_id // "unknown"' "$TASK_JSON_FILE")
 REPOSITORY=$(jq -r '.repository // ""' "$TASK_JSON_FILE")
 BASE_BRANCH=$(jq -r '.base_branch // "main"' "$TASK_JSON_FILE")
@@ -32,6 +51,7 @@ STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 # Resolve both paths to absolute BEFORE changing directory: a relative report
 # path would be written inside the target repository and committed to it.
 REPORT_FILE="$(cd "$(dirname "$REPORT_OUTPUT")" 2>/dev/null && pwd)/$(basename "$REPORT_OUTPUT")" || REPORT_FILE="$REPORT_OUTPUT"
+REPORT_FILE="$(to_native_path "$REPORT_FILE")"
 WORK_DIR="$(cd "$WORKSPACE" 2>/dev/null && pwd)" || WORK_DIR="$WORKSPACE"
 cd "$WORK_DIR" || { echo "Cannot enter workspace $WORK_DIR" >&2; exit 1; }
 
@@ -84,7 +104,7 @@ report_init
 
 # ---------------------------------------------------------------- environment
 
-export OPENCODE_MODEL="${OPENCODE_MODEL:-ollama/qwen3.5-ci}"
+export OPENCODE_MODEL="${OPENCODE_MODEL:-ollama/qwen3.5-ci:latest}"
 
 # CRITICAL 1: opencode auto-detects GitHub auth when a GitHub token is present
 # and then takes the Copilot provider path, which fails in CI with
@@ -224,7 +244,7 @@ CHANGES=$(git status --porcelain | awk '{print $2}')
 CHANGES_ARRAY=$(echo "$CHANGES" | jq -R . | jq -s .)
 PR_NUMBER=0
 PR_URL=""
-FINAL_STATUS="failed"
+FINAL_STATUS="unknown"
 SUMMARY=""
 
 if [[ -n "$CHANGES" ]]; then
@@ -297,6 +317,8 @@ $(printf '%s\n' "${VERIFICATION_FAILED[@]:-}" | sed 's/^/- ❌ /')
             PR_URL=$(echo "$PR_OUTPUT" | grep -o 'https://github.com/[^ ]*' | head -1)
             PR_NUMBER=$(echo "$PR_URL" | grep -o '[0-9]*$' | head -1)
             PR_NUMBER="${PR_NUMBER:-0}"
+            FINAL_STATUS="success"
+            SUMMARY="Changes committed, pushed and opened as PR #$PR_NUMBER"
             echo "Created PR: $PR_URL (#$PR_NUMBER)"
         else
             echo "Failed to create PR: $PR_OUTPUT"
@@ -312,17 +334,17 @@ fi
 
 # ---------------------------------------------------------------- status
 
-if [[ $OPENCODE_EXIT -ne 0 && "$FINAL_STATUS" != "failed" ]]; then
+if [[ "$FINAL_STATUS" == "unknown" ]]; then
     FINAL_STATUS="failed"
+    [[ -n "$SUMMARY" ]] || SUMMARY="Task did not produce a pull request"
 fi
-if [[ "$FINAL_STATUS" != "failed" ]]; then
-    if [[ ${#VERIFICATION_FAILED[@]} -gt 0 ]]; then
-        FINAL_STATUS="partial"
-        SUMMARY="Task completed with ${#VERIFICATION_FAILED[@]} failing verification command(s)"
-    else
-        FINAL_STATUS="success"
-        SUMMARY="Task completed successfully; PR #$PR_NUMBER opened"
-    fi
+if [[ "$FINAL_STATUS" == "success" && ${#VERIFICATION_FAILED[@]} -gt 0 ]]; then
+    FINAL_STATUS="partial"
+    SUMMARY="PR #$PR_NUMBER opened, but ${#VERIFICATION_FAILED[@]} verification command(s) failed"
+fi
+if [[ "$FINAL_STATUS" == "success" && $OPENCODE_EXIT -ne 0 ]]; then
+    FINAL_STATUS="partial"
+    SUMMARY="PR #$PR_NUMBER opened, but the agent exited with code $OPENCODE_EXIT"
 fi
 
 END_TIME=$(date +%s)

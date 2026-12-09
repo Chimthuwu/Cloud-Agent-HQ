@@ -3,9 +3,9 @@
 
 # Model Configuration
 model:
-  default: "ollama/qwen3.5-ci"
+  default: "ollama/qwen3.5-ci:latest"
   # Override via OPENCODE_MODEL environment variable.
-  # Free tier only by default (standing budget rule). ollama/qwen3.5-ci needs no
+  # Free tier only by default (standing budget rule). ollama/qwen3.5-ci:latest needs no
   # API key at all, so the runner never has to be handed a credential.
 
 # Execution Settings
