@@ -112,7 +112,8 @@ fi
 
 MODEL_RAW=$(mktemp)
 set +e
-timeout 25m opencode run "${OPENCODE_FLAGS[@]}" "$PROMPT" > "$MODEL_RAW" 2>/dev/null
+MODEL_ERR="$(mktemp)"
+timeout 25m opencode run "${OPENCODE_FLAGS[@]}" "$PROMPT" > "$MODEL_RAW" 2>"$MODEL_ERR"
 MODEL_EXIT=$?
 set -e
 
@@ -120,10 +121,19 @@ MODEL_TEXT=$(cat "$MODEL_RAW")
 rm -f "$MODEL_RAW" "$DIFF_FILE"
 
 if [[ $MODEL_EXIT -ne 0 || -z "$MODEL_TEXT" ]]; then
-    write_report "comment" "Automated review could not run (opencode exit $MODEL_EXIT); human review required." '[]' true
-    echo "⚠️  opencode review failed (exit $MODEL_EXIT)"
+    # Never swallow the reason: an exit 1 with no output used to look like a
+    # mysterious failure.
+    ERROR_DETAIL="$(tail -c 500 "$MODEL_ERR" | tr '\n' ' ')"
+    echo "⚠️  opencode review failed (exit $MODEL_EXIT): $ERROR_DETAIL"
+    if [[ -n "$ERROR_DETAIL" ]]; then
+        write_report "comment" "Automated review could not run (opencode exit $MODEL_EXIT): $ERROR_DETAIL" '[]' true
+    else
+        write_report "comment" "Automated review could not run (opencode exit $MODEL_EXIT); human review required." '[]' true
+    fi
+    rm -f "$MODEL_ERR"
     exit 0
 fi
+rm -f "$MODEL_ERR"
 
 # Extract the first complete JSON object from the model output
 PARSED=$(printf '%s' "$MODEL_TEXT" | python3 -c '

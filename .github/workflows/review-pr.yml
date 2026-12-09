@@ -43,9 +43,13 @@ jobs:
       REVIEWER_PROFILE: ${{ github.event.inputs.reviewer_profile }}
       TASK_ID: ${{ github.event.inputs.task_id }}
       # Free local model - no API key, no credential in the runner.
-      OPENCODE_MODEL: ollama/qwen3.5-ci:latest
+      # The review prompt is small (8k characters of diff), so a smaller context
+      # window is enough - and it keeps the runner well away from its memory
+      # limit, which made the reviewer exit 1 with no visible reason.
+      OPENCODE_MODEL: ollama/qwen3.5-review:latest
       OLLAMA_HOST: http://127.0.0.1:11434
-      OLLAMA_CONTEXT_LENGTH: 32768
+      OLLAMA_CONTEXT_LENGTH: 8192
+      OLLAMA_KEEP_ALIVE: 30m
       CLOUD_AGENT_HQ_PAT: ${{ secrets.CLOUD_AGENT_HQ_PAT }}
     steps:
       - name: Checkout Cloud-Agent-HQ
@@ -69,15 +73,16 @@ jobs:
           curl -fsSL https://ollama.com/install.sh | sh
           # Ollama defaults to a 4k context window; the agent needs far more or
           # every request fails with "the prompt is longer than the context length".
-          export OLLAMA_CONTEXT_LENGTH=32768
+          export OLLAMA_CONTEXT_LENGTH=8192
+          export OLLAMA_NUM_PARALLEL=1
           nohup ollama serve > /tmp/ollama.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:11434/api/tags > /dev/null; then break; fi
             sleep 2
           done
           ollama pull qwen3.5:4b
-          printf 'FROM qwen3.5:4b\nPARAMETER num_ctx 32768\n' > /tmp/Modelfile
-          ollama create qwen3.5-ci -f /tmp/Modelfile
+          printf 'FROM qwen3.5:4b\nPARAMETER num_ctx 8192\n' > /tmp/Modelfile
+          ollama create qwen3.5-review -f /tmp/Modelfile
           ollama list
 
       - name: Fetch PR details
