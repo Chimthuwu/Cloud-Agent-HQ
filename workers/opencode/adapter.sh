@@ -82,7 +82,7 @@ report_init
 
 # ---------------------------------------------------------------- environment
 
-export OPENCODE_MODEL="${OPENCODE_MODEL:-opencode-go/muse-ember-1.1-free}"
+export OPENCODE_MODEL="${OPENCODE_MODEL:-ollama/qwen3.5:4b}"
 
 # CRITICAL 1: opencode auto-detects GitHub auth when a GitHub token is present
 # and then takes the Copilot provider path, which fails in CI with

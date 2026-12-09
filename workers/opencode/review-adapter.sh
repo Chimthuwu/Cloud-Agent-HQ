@@ -19,7 +19,7 @@ START_TIME=$(date +%s)
 STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 # Review model is deliberately different from the implementer's model.
-export OPENCODE_MODEL="${REVIEW_MODEL:-${OPENCODE_REVIEW_MODEL:-opencode/deepseek-v4.1-flash-free}}"
+export OPENCODE_MODEL="${REVIEW_MODEL:-${OPENCODE_REVIEW_MODEL:-ollama/qwen3.5:4b}}"
 
 # Same two traps as the worker adapter: strip GitHub tokens (they send opencode
 # down the Copilot auth path) and strip stale API keys ("Invalid credential").

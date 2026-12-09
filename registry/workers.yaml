@@ -14,7 +14,7 @@ workers:
     config_file: "workers/opencode/config.yaml"
     adapter_script: "workers/opencode/adapter.sh"
     verify_script: "workers/opencode/verify.sh"
-    default_model: "opencode-go/muse-ember-1.1-free"
+    default_model: "ollama/qwen3.5:4b"
     model_env_var: "OPENCODE_MODEL"
     max_concurrent: 5
     timeout_minutes: 30

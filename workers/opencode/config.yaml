@@ -3,9 +3,10 @@
 
 # Model Configuration
 model:
-  default: "opencode-go/muse-ember-1.1-free"
+  default: "ollama/qwen3.5:4b"
   # Override via OPENCODE_MODEL environment variable.
-  # Free tier only by default (standing budget rule) - other opencode-go models cost credits.
+  # Free tier only by default (standing budget rule). ollama/qwen3.5:4b needs no
+  # API key at all, so the runner never has to be handed a credential.
 
 # Execution Settings
 execution:
