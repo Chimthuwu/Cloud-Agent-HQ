@@ -37,7 +37,7 @@ jobs:
   execute:
     name: Execute Gemini Task
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event.inputs.timeout_minutes }}
+    timeout-minutes: 45
     env:
       TASK_ID: ${{ github.event.inputs.task_id }}
       REPOSITORY: ${{ github.event.inputs.repository }}

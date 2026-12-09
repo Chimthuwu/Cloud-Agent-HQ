@@ -1,52 +1,177 @@
 #!/usr/bin/env bash
 # Cloud Agent HQ — OpenCode Review Adapter
-# Performs independent code review of a PR using OpenCode
+# Fetches a pull request diff and asks an independent OpenCode session to review it.
+#
+# Usage: review-adapter.sh <owner/repo> <pr-number> <output-report-file>
 
-set -euo pipefail
+set -uo pipefail
 
 REPOSITORY="${1:-}"
 PR_NUMBER="${2:-}"
 REPORT_OUTPUT="${3:-}"
 
 if [[ -z "$REPOSITORY" || -z "$PR_NUMBER" || -z "$REPORT_OUTPUT" ]]; then
-    echo "Usage: $0 <repository> <pr-number> <output-report-file>" >&2
+    echo "Usage: $0 <owner/repo> <pr-number> <output-report-file>" >&2
     exit 1
 fi
 
 START_TIME=$(date +%s)
 STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-# Initialize report
-cat > "$REPORT_OUTPUT" <<EOF
-{
-  "task_id": "",
-  "pr_number": $PR_NUMBER,
-  "reviewer_profile": "opencode",
-  "decision": "comment",
-  "summary": "OpenCode review adapter not yet fully implemented",
-  "findings": [
-    {
-      "severity": "info",
-      "category": "documentation",
-      "file": "",
-      "line": 0,
-      "message": "Review adapter is a placeholder - implement automated review with OpenCode",
-      "suggestion": "Run OpenCode with review-focused instructions on PR diff"
-    }
-  ],
-  "verification": {
-    "build_passed": false,
-    "tests_passed": false,
-    "lint_passed": false,
-    "typecheck_passed": false,
-    "custom_checks": {}
-  },
-  "requires_human_review": true,
-  "duration_seconds": 0,
-  "reviewed_at": "$STARTED_AT"
+export OPENCODE_API_KEY="${OPENCODE_API_KEY:-${OPENCODE_GO_API_KEY:-}}"
+# Review model is deliberately different from the implementer's model.
+export OPENCODE_MODEL="${REVIEW_MODEL:-${OPENCODE_REVIEW_MODEL:-opencode/deepseek-v4.1-flash-free}}"
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PR_DETAILS_FILE="${PR_DETAILS_FILE:-pr-details.json}"
+if [[ ! -f "$PR_DETAILS_FILE" ]]; then
+    PR_DETAILS_FILE="$(mktemp)"
+    gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json title,body,baseRefName,headRefName,files \
+        > "$PR_DETAILS_FILE" 2>/dev/null || echo "{}" > "$PR_DETAILS_FILE"
+fi
+
+write_report() {
+    local decision="$1" summary="$2" findings_json="$3" requires_human="$4"
+    local completed_at duration
+    completed_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    duration=$(( $(date +%s) - START_TIME ))
+    jq -n --arg task_id "${TASK_ID:-}" --argjson pr_number "${PR_NUMBER:-0}" \
+      --arg reviewer_profile "opencode" --arg decision "$decision" --arg summary "$summary" \
+      --argjson findings "$findings_json" --argjson requires_human_review "$requires_human" \
+      --argjson duration_seconds "$duration" --arg reviewed_at "$completed_at" \
+      '{task_id:$task_id, pr_number:$pr_number, reviewer_profile:$reviewer_profile, decision:$decision,
+        summary:$summary, findings:$findings, requires_human_review:$requires_human_review,
+        duration_seconds:$duration_seconds, reviewed_at:$reviewed_at}' > "$REPORT_OUTPUT"
 }
+
+if [[ -z "$OPENCODE_API_KEY" ]]; then
+    write_report "comment" "No OpenCode API key available; review skipped." '[]' true
+    echo "⚠️  No OPENCODE_API_KEY — skipping automated review"
+    exit 0
+fi
+
+# Build the review prompt from the PR diff
+PROMPT_FILE="$(mktemp)"
+DIFF_FILE="$(mktemp)"
+
+if command -v gh >/dev/null 2>&1; then
+    gh pr diff "$PR_NUMBER" --repo "$REPOSITORY" > "$DIFF_FILE" 2>/dev/null || true
+fi
+if [[ ! -s "$DIFF_FILE" ]]; then
+    jq -r '.files[]? | "--- \(.filename)\n\(.patch // "(no patch available)")"' "$PR_DETAILS_FILE" > "$DIFF_FILE" 2>/dev/null || true
+fi
+
+cat > "$PROMPT_FILE" <<EOF
+You are an independent code reviewer. You did NOT write this code.
+Review pull request #$PR_NUMBER in $REPOSITORY.
+
+## Diff
+$(head -c 60000 "$DIFF_FILE")
+
+## Original task
+$(jq -r '.body // "unknown"' "$PR_DETAILS_FILE" 2>/dev/null | head -c 2000)
+
+## Rules
+- Judge whether the diff correctly and completely does what the task asked.
+- Look for regressions, security issues, broken conventions, missing tests and unclear documentation.
+- Be concrete and specific. Cite file names.
+- Do not modify any files. Only review.
+
+## Output format
+Reply with ONLY a JSON object, no prose, no markdown fences, in exactly this shape:
+{
+  "decision": "approve" | "request_changes" | "comment",
+  "summary": "one or two sentence summary",
+  "findings": [
+    {"severity": "critical" | "major" | "minor" | "info" | "praise",
+     "category": "task_completion" | "architecture" | "conventions" | "regression" | "security" | "testing" | "build" | "documentation" | "performance",
+     "file": "path/or/empty",
+     "line": 0,
+     "message": "what is wrong or good",
+     "suggestion": "concrete fix or empty"}
+  ]
+}
+Use "request_changes" only for critical or major findings, otherwise "comment".
 EOF
 
-echo "⚠️  OpenCode review adapter is a placeholder"
-echo "   Implement: Fetch PR diff, run OpenCode with review instructions, parse output"
+PROMPT=$(cat "$PROMPT_FILE")
+rm -f "$PROMPT_FILE"
+
+echo "=== Cloud Agent HQ — OpenCode reviewer ==="
+echo "PR: $REPOSITORY#$PR_NUMBER"
+echo "Model: $OPENCODE_MODEL"
+
+# Same Copilot-auth trap as the worker adapter: strip GitHub tokens now that
+# the diff has already been fetched with gh.
+unset GITHUB_TOKEN GH_TOKEN GITHUB_ACTOR GITHUB_API_URL GITHUB_SERVER_URL GITHUB_GRAPHQL_URL
+
+MODEL_RAW=$(mktemp)
+set +e
+timeout 20m opencode run --model "$OPENCODE_MODEL" --auto --archived "$PROMPT" > "$MODEL_RAW" 2>/dev/null
+MODEL_EXIT=$?
+set -e
+
+MODEL_TEXT=$(cat "$MODEL_RAW")
+rm -f "$MODEL_RAW" "$DIFF_FILE"
+
+if [[ $MODEL_EXIT -ne 0 || -z "$MODEL_TEXT" ]]; then
+    write_report "comment" "Automated review could not run (opencode exit $MODEL_EXIT); human review required." '[]' true
+    echo "⚠️  opencode review failed (exit $MODEL_EXIT)"
+    exit 0
+fi
+
+# Extract the first complete JSON object from the model output
+PARSED=$(printf '%s' "$MODEL_TEXT" | python3 -c '
+import json, re, sys
+text = sys.stdin.read()
+start = text.find("{")
+while start != -1:
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            if esc: esc = False
+            elif ch == "\\": esc = True
+            elif ch == '"': in_str = False
+            continue
+        if ch == '"': in_str = True
+        elif ch == "{": depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    obj = json.loads(text[start:i+1])
+                except Exception:
+                    break
+                if isinstance(obj, dict) and "decision" in obj:
+                    print(json.dumps(obj))
+                    sys.exit(0)
+                break
+    start = text.find("{", start + 1)
+print("{}")
+')
+
+DECISION=$(printf '%s' "$PARSED" | jq -r '.decision // "comment"')
+SUMMARY=$(printf '%s' "$PARSED" | jq -r '.summary // "Automated review completed."')
+FINDINGS=$(printf '%s' "$PARSED" | jq -c '.findings // []')
+
+# Normalise finding fields so the report always matches the schema
+FINDINGS=$(printf '%s' "$FINDINGS" | jq -c '
+  map({
+    severity: (.severity // "info"),
+    category: (.category // "documentation"),
+    file: (.file // ""),
+    line: (.line // 0),
+    message: (.message // ""),
+    suggestion: (.suggestion // "")
+  })')
+
+REQUIRES_HUMAN=$(printf '%s' "$DECISION" | grep -q '^approve$' && echo false || echo true)
+
+write_report "$DECISION" "$SUMMARY" "$FINDINGS" "$REQUIRES_HUMAN"
+
+echo "Decision: $DECISION"
+echo "Summary: $SUMMARY"
 exit 0

@@ -7,23 +7,29 @@ on:
         description: "Pull request number to review"
         required: true
         type: string
-      repository:
-        description: "Repository (owner/name)"
+      repository_owner:
+        description: "Repository owner"
+        required: true
+        type: string
+      repository_name:
+        description: "Repository name"
         required: true
         type: string
       reviewer_profile:
-        description: "Reviewer worker profile"
+        description: "Reviewer worker profile (opencode | codex | gemini | claude | human)"
         required: true
         type: string
-        default: "different"
+        default: "opencode"
       task_id:
         description: "Original task ID"
         required: false
         type: string
+        default: ""
 
 permissions:
   contents: read
   issues: write
+  pull-requests: write
 
 jobs:
   review:
@@ -32,69 +38,68 @@ jobs:
     timeout-minutes: 30
     env:
       PR_NUMBER: ${{ github.event.inputs.pr_number }}
-      REPOSITORY: ${{ github.event.inputs.repository }}
+      REPOSITORY_OWNER: ${{ github.event.inputs.repository_owner }}
+      REPOSITORY_NAME: ${{ github.event.inputs.repository_name }}
       REVIEWER_PROFILE: ${{ github.event.inputs.reviewer_profile }}
       TASK_ID: ${{ github.event.inputs.task_id }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TARGET_REPO_PAT: ${{ secrets.CLOUD_AGENT_HQ_PAT }}
+      OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+      OPENCODE_MODEL: ${{ secrets.OPENCODE_MODEL }}
+      CLOUD_AGENT_HQ_PAT: ${{ secrets.CLOUD_AGENT_HQ_PAT }}
     steps:
       - name: Checkout Cloud-Agent-HQ
         uses: actions/checkout@v4
         with:
           path: cloud-agent-hq
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install OpenCode
+        if: env.REVIEWER_PROFILE == 'opencode'
+        run: npm install -g opencode-ai@latest
+
       - name: Fetch PR details
         id: pr-details
         uses: actions/github-script@v7
         with:
           script: |
-            const pr = await github.rest.pulls.get({
-              owner: "${{ github.event.inputs.repository.split('/')[0] }}",
-              repo: "${{ github.event.inputs.repository.split('/')[1] }}",
-              pull_number: parseInt("${{ github.event.inputs.pr_number }}")
-            });
-            
-            const files = await github.rest.pulls.listFiles({
-              owner: "${{ github.event.inputs.repository.split('/')[0] }}",
-              repo: "${{ github.event.inputs.repository.split('/')[1] }}",
-              pull_number: parseInt("${{ github.event.inputs.pr_number }}")
-            });
-            
-            return {
+            const owner = "${{ github.event.inputs.repository_owner }}";
+            const repo = "${{ github.event.inputs.repository_name }}";
+            const prNumber = parseInt("${{ github.event.inputs.pr_number }}");
+
+            const pr = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+            const files = await github.rest.pulls.listFiles({ owner, repo, pull_number: prNumber });
+
+            const fs = require('fs');
+            fs.writeFileSync('pr-details.json', JSON.stringify({
               title: pr.data.title,
-              body: pr.data.body,
+              body: pr.data.body || '',
               base: pr.data.base.ref,
               head: pr.data.head.ref,
-              files: files.data.map(f => ({ filename: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, patch: f.patch }))
-            };
+              diff_url: pr.data.diff_url,
+              files: files.data.map(f => ({
+                filename: f.filename,
+                status: f.status,
+                additions: f.additions,
+                deletions: f.deletions,
+                patch: (f.patch || '').slice(0, 8000)
+              }))
+            }, null, 2));
 
-      - name: Determine reviewer
-        id: determine-reviewer
-        run: |
-          REVIEWER="${{ github.event.inputs.reviewer_profile }}"
-          if [ "$REVIEWER" = "different" ]; then
-            # Extract implementer from PR labels or default to opencode
-            IMPLEMENTER=$(gh pr view "${{ github.event.inputs.pr_number }}" --repo "${{ github.event.inputs.repository }}" --json labels --jq '.labels[].name' | grep -E 'worker:(opencode|codex|gemini|claude)' | cut -d: -f2 || echo "opencode")
-            case $IMPLEMENTER in
-              opencode) REVIEWER="codex" ;;
-              codex) REVIEWER="opencode" ;;
-              gemini) REVIEWER="opencode" ;;
-              claude) REVIEWER="opencode" ;;
-              *) REVIEWER="opencode" ;;
-            esac
-          fi
-          echo "reviewer=$REVIEWER" >> $GITHUB_OUTPUT
+            core.setOutput('title', pr.data.title);
+            core.setOutput('file_count', files.data.length);
 
       - name: Run reviewer adapter
         id: review
         working-directory: cloud-agent-hq
         env:
-          PR_DETAILS: ${{ steps.pr-details.outputs.result }}
-          REVIEWER: ${{ steps.determine-reviewer.outputs.reviewer }}
-          TASK_ID: ${{ github.event.inputs.task_id }}
+          PR_DETAILS_FILE: ${{ github.workspace }}/pr-details.json
+          GH_TOKEN: ${{ secrets.CLOUD_AGENT_HQ_PAT }}
         run: |
-          bash workers/${{ steps.determine-reviewer.outputs.reviewer }}/review-adapter.sh \
-            "${{ github.event.inputs.repository }}" \
+          bash workers/${{ github.event.inputs.reviewer_profile }}/review-adapter.sh \
+            "${{ github.event.inputs.repository_owner }}/${{ github.event.inputs.repository_name }}" \
             "${{ github.event.inputs.pr_number }}" \
             ../review-report.json
 
@@ -104,29 +109,21 @@ jobs:
           script: |
             const fs = require('fs');
             const report = JSON.parse(fs.readFileSync('review-report.json', 'utf8'));
-            
-            const owner = "${{ github.event.inputs.repository.split('/')[0] }}";
-            const repo = "${{ github.event.inputs.repository.split('/')[1] }}";
+
+            const owner = "${{ github.event.inputs.repository_owner }}";
+            const repo = "${{ github.event.inputs.repository_name }}";
             const prNumber = parseInt("${{ github.event.inputs.pr_number }}");
-            
-            // Build review body
+
             let body = `## Independent Code Review\n\n`;
-            body += `**Reviewer:** ${{ steps.determine-reviewer.outputs.reviewer }}\n`;
-            body += `**Decision:** ${report.decision.toUpperCase()}\n`;
+            body += `**Reviewer:** ${report.reviewer_profile}\n`;
+            body += `**Decision:** ${String(report.decision).toUpperCase()}\n`;
             body += `**Summary:** ${report.summary}\n\n`;
-            
+
             if (report.findings && report.findings.length > 0) {
               body += `### Findings\n\n`;
               for (const finding of report.findings) {
-                const emoji = {
-                  critical: '🔴',
-                  major: '🟠',
-                  minor: '🟡',
-                  info: '🔵',
-                  praise: '🟢'
-                }[finding.severity] || '⚪';
-                
-                body += `${emoji} **[${finding.severity.toUpperCase()}]** ${finding.category}`;
+                const emoji = { critical: '🔴', major: '🟠', minor: '🟡', info: '🔵', praise: '🟢' }[finding.severity] || '⚪';
+                body += `${emoji} **[${String(finding.severity).toUpperCase()}]** ${finding.category}`;
                 if (finding.file) body += ` in \`${finding.file}\``;
                 if (finding.line) body += `:${finding.line}`;
                 body += `\n${finding.message}\n`;
@@ -134,79 +131,56 @@ jobs:
                 body += `\n`;
               }
             }
-            
-            if (report.verification) {
-              body += `### Verification\n`;
-              body += `- Build: ${report.verification.build_passed ? '✅' : '❌'}\n`;
-              body += `- Tests: ${report.verification.tests_passed ? '✅' : '❌'}\n`;
-              body += `- Lint: ${report.verification.lint_passed ? '✅' : '❌'}\n`;
-              body += `- TypeCheck: ${report.verification.typecheck_passed ? '✅' : '❌'}\n`;
-            }
-            
-            body += `\n---\n*Review by Cloud Agent HQ (${{ steps.determine-reviewer.outputs.reviewer }} worker)*`;
-            
-            // Submit review
-            const event = report.decision === 'approve' ? 'APPROVE' : 
-                          report.decision === 'request_changes' ? 'REQUEST_CHANGES' : 'COMMENT';
-            
+
+            body += `\n---\n*Review by Cloud Agent HQ (${report.reviewer_profile} worker)*`;
+
             await github.rest.pulls.createReview({
               owner,
               repo,
               pull_number: prNumber,
-              event,
+              event: 'COMMENT',
               body
             });
-            
-            console.log(`Review submitted: ${event}`);
+
+            core.setOutput('decision', report.decision);
+            core.setOutput('summary', report.summary);
 
       - name: Update tracking issue
         if: ${{ github.event.inputs.task_id != '' }}
         uses: actions/github-script@v7
         with:
           script: |
-            const fs = require('fs');
-            const report = JSON.parse(fs.readFileSync('review-report.json', 'utf8'));
-            
-            // Find tracking issue
+            const taskId = "${{ github.event.inputs.task_id }}";
+            const decision = "${{ steps.review.outputs.decision }}";
+            const summary = "${{ steps.review.outputs.summary }}";
+
             const issues = await github.rest.issues.listForRepo({
               owner: "Chimthuwu",
               repo: "Cloud-Agent-HQ",
               labels: "cloud-agent-task",
               per_page: 100
             });
-            
-            const trackingIssue = issues.data.find(issue => issue.title.includes("${{ github.event.inputs.task_id }}"));
-            
+
+            const trackingIssue = issues.data.find(issue => issue.title.includes(taskId));
+
             if (trackingIssue) {
               await github.rest.issues.createComment({
                 owner: "Chimthuwu",
                 repo: "Cloud-Agent-HQ",
                 issue_number: trackingIssue.number,
-                body: `📋 **Code Review Complete**
-                
-                **Task ID:** \`${{ github.event.inputs.task_id }}\`
-                **PR:** #${{ github.event.inputs.pr_number }}
-                **Reviewer:** ${{ steps.determine-reviewer.outputs.reviewer }}
-                **Decision:** ${report.decision.toUpperCase()}
-                
-                ${report.summary}`
+                body: `📋 **Code Review Complete**\n\n**Task ID:** \`${taskId}\`\n**PR:** #${{ github.event.inputs.pr_number }}\n**Reviewer:** ${{ github.event.inputs.reviewer_profile }}\n**Decision:** ${decision.toUpperCase()}\n\n${summary}`
               });
-              
-              if (report.decision === 'approve') {
-                await github.rest.issues.addLabels({
-                  owner: "Chimthuwu",
-                  repo: "Cloud-Agent-HQ",
-                  issue_number: trackingIssue.number,
-                  labels: ["status:reviewed", "review:approved"]
-                });
-              } else if (report.decision === 'request_changes') {
-                await github.rest.issues.addLabels({
-                  owner: "Chimthuwu",
-                  repo: "Cloud-Agent-HQ",
-                  issue_number: trackingIssue.number,
-                  labels: ["status:reviewed", "review:changes-requested"]
-                });
-              }
+
+              await github.rest.issues.addLabels({
+                owner: "Chimthuwu",
+                repo: "Cloud-Agent-HQ",
+                issue_number: trackingIssue.number,
+                labels: decision === 'approve'
+                  ? ["status:reviewed", "review:approved"]
+                  : decision === 'request_changes'
+                    ? ["status:reviewed", "review:changes-requested"]
+                    : ["status:reviewed"]
+              });
             }
 
       - name: Upload review report
@@ -217,5 +191,5 @@ jobs:
           retention-days: 30
 
 concurrency:
-  group: cloud-agent-review-${{ github.event.inputs.pr_number }}
+  group: cloud-agent-review-${{ github.event.inputs.repository_owner }}-${{ github.event.inputs.repository_name }}-${{ github.event.inputs.pr_number }}
   cancel-in-progress: false

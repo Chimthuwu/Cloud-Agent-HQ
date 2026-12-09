@@ -14,7 +14,7 @@ workers:
     config_file: "workers/opencode/config.yaml"
     adapter_script: "workers/opencode/adapter.sh"
     verify_script: "workers/opencode/verify.sh"
-    default_model: "sonnet-4"
+    default_model: "opencode-go/muse-ember-1.1-free"
     model_env_var: "OPENCODE_MODEL"
     max_concurrent: 5
     timeout_minutes: 30
@@ -38,8 +38,10 @@ workers:
       - OPENCODE_GO_API_KEY
       - OPENCODE_MODEL
     notes: |
-      First fully implemented and verified worker.
-      Uses OpenCode Go API key (free tier available).
+      First fully implemented worker (OpenCode). Verified locally 2026-12-10.
+      Uses OpenCode Go API key (free tier models only by default).
+      CI gotcha: GitHub tokens must be stripped from the agent environment or
+      opencode takes the Copilot auth path and fails.
       MCP server integration available for Hermes local use.
 
   codex:

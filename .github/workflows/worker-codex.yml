@@ -3,6 +3,10 @@ name: Worker - Codex
 on:
   workflow_dispatch:
     inputs:
+      task_json:
+        description: "Full task contract JSON"
+        required: true
+        type: string
       task_id:
         description: "Task ID"
         required: true
@@ -35,14 +39,14 @@ jobs:
   execute:
     name: Execute Codex Task
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       TASK_ID: ${{ github.event.inputs.task_id }}
       REPOSITORY: ${{ github.event.inputs.repository }}
       BASE_BRANCH: ${{ github.event.inputs.base_branch }}
       TRACKING_ISSUE: ${{ github.event.inputs.tracking_issue }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CLOUD_AGENT_HQ_PAT: ${{ secrets.CLOUD_AGENT_HQ_PAT }}
     steps:
       - name: Checkout Cloud-Agent-HQ (for adapter scripts)
         uses: actions/checkout@v4
@@ -81,7 +85,8 @@ jobs:
           REPOSITORY: ${{ env.REPOSITORY }}
           BASE_BRANCH: ${{ env.BASE_BRANCH }}
           OPENAI_API_KEY: ${{ env.OPENAI_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUD_AGENT_HQ_PAT: ${{ env.CLOUD_AGENT_HQ_PAT }}
+          GH_TOKEN: ${{ env.CLOUD_AGENT_HQ_PAT }}
         run: |
           bash ../cloud-agent-hq/workers/codex/adapter.sh ../task.json . /tmp/execution-report.json
 

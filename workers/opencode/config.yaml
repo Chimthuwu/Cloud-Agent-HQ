@@ -3,9 +3,9 @@
 
 # Model Configuration
 model:
-  default: "sonnet-4"
-  # Override via OPENCODE_MODEL environment variable
-  # Available: sonnet-4, opus-4, haiku-3, gpt-4o, etc. (depends on OpenCode Go API access)
+  default: "opencode-go/muse-ember-1.1-free"
+  # Override via OPENCODE_MODEL environment variable.
+  # Free tier only by default (standing budget rule) - other opencode-go models cost credits.
 
 # Execution Settings
 execution:
