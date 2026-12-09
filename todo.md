@@ -6,10 +6,23 @@ Handoff board. Newest section on top.
 
 ## 2026-12-10 — Pipeline brought to life: real PR, real review
 
-**Status: the core loop now works end to end.** A task dispatched from the Hermes
-dispatch script reached a GitHub Actions runner, ran a coding agent (OpenCode driving
-a local Ollama model), committed the work on a dedicated branch, pushed it and opened
-a pull request. Proof: `https://github.com/Chimthuwu/GameVolley/pull/1`.
+**Status: the core loop works end to end, and so does the safety half.**
+
+The proof, in order:
+
+| Step | Evidence |
+|---|---|
+| Task dispatched from Hermes | `scripts/dispatch-task.py dispatch` → tracking issue #15 |
+| Worker ran in CI | run `48401657131`, worker job **success** |
+| Agent implemented the change | report: `changes: ["test-cloud-agent-ci.txt"]`, verification **passed** |
+| Committed on a dedicated branch | `cloud-agent/chimthuwu-gamevolley-20261210-074706-efb165` |
+| Pushed and opened a PR | report: `status: success`, PR `Chimthuwu/GameVolley#3` |
+| Independent review ran | run `48418027405`, decision **approve** |
+| Review posted to the PR | PR #3 carries the review with findings |
+| Tracking issue updated | #15 labelled `status:success`, `status:reviewed` |
+
+Cost: **$0** - GitHub's public-repo Actions minutes and a local Ollama model. The
+runner never receives a model credential.
 
 ### What changed (all committed and pushed)
 
@@ -49,19 +62,36 @@ a pull request. Proof: `https://github.com/Chimthuwu/GameVolley/pull/1`.
 8. **The report was written inside the target repo**, so it was committed with the
    work. Report paths are now absolute and outside the repository.
 
+### The last three bugs (all found by running it)
+
+9. **The repo's `CLOUD_AGENT_HQ_PAT` secret was dead.** Cloning a *public* target
+   still succeeds with a broken token, so the failure only surfaced later as
+   `Invalid username or token` on the push. The secret now holds the working
+   `gh` credential, and the workflow reports `pat-auth-status` on every run.
+10. **The review workflow posted with its own `GITHUB_TOKEN`**, which cannot write
+    to the target repository (403 `Resource not accessible by integration`). It
+    posts with the PAT now.
+11. **The reviewer's inline `python3 -c` parser was mangled by bash quoting** (a
+    single quote in the script ended the quoted string early), and the adapter
+    silently ignored the workflow's `OPENCODE_MODEL`, falling back to a 4k-context
+    model. The parser now lives in a file, and the reviewer uses a right-sized
+    8k-context model.
+
 ### Still open
 
-- [ ] **Close the proof PRs.** `GameVolley#1` (local dry run) and the CI PR are test
-      artifacts - close them once the run is verified.
-- [ ] **The Hermes `/cloud` commands are still not installed.** The skill manifest
-      exists (`cloud-agent-hq-skill.md`) but has never been copied into
-      `Z:/HERMES/.hermes/skills/`, so `/cloud dispatch` does not exist yet.
-- [ ] **The review workflow has never completed a run.** It is now dispatched by the
-      worker after the PR is opened, but the first real review run is still pending.
+- [x] ~~Close the proof PRs.~~ PRs #1 (local dry run) and #2 (harness stub) are
+      closed; **PR #3 is the live proof** and can be closed whenever you like.
+- [x] ~~Install the Hermes `/cloud` commands.~~ The skill is installed at
+      `Z:/HERMES/.hermes/skills/cloud-agent-hq/` with the dispatch script bundled.
+- [x] ~~Exercise the review workflow.~~ It ran, approved, and posted to the PR.
+- [x] ~~Clean up the stale tracking issues.~~ Issues #1–#14 are closed; #15 is the
+      live task with `status:success` + `status:reviewed`.
 - [ ] **Gemini and Claude workers remain stubs** (`exit 1`).
 - [ ] **Codex worker has never been executed** - its adapter is complete but untested.
-- [ ] **The agent is slow on CI runners** (CPU-only Ollama): ~20 minutes for a
-      one-file task. A larger model or a smaller prompt would be faster.
+- [ ] **The agent is slow on CI runners** (CPU-only Ollama): ~20 minutes for the
+      worker and ~17 minutes for the reviewer, even for a one-file change. A
+      larger model, a GPU runner, or a smaller prompt would be faster.
+- [ ] **Private target repositories** still need a PAT with access to each one.
 
 ### Environment notes worth keeping
 
