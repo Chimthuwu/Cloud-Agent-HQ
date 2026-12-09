@@ -18,9 +18,14 @@ fi
 START_TIME=$(date +%s)
 STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-export OPENCODE_API_KEY="${OPENCODE_API_KEY:-${OPENCODE_GO_API_KEY:-}}"
 # Review model is deliberately different from the implementer's model.
 export OPENCODE_MODEL="${REVIEW_MODEL:-${OPENCODE_REVIEW_MODEL:-opencode/deepseek-v4.1-flash-free}}"
+
+# Same two traps as the worker adapter: strip GitHub tokens (they send opencode
+# down the Copilot auth path) and strip stale API keys ("Invalid credential").
+# The free models work without any credential, so no secret is exposed.
+unset GITHUB_TOKEN GH_TOKEN GITHUB_ACTOR GITHUB_API_URL GITHUB_SERVER_URL GITHUB_GRAPHQL_URL
+unset OPENCODE_API_KEY OPENCODE_GO_API_KEY
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PR_DETAILS_FILE="${PR_DETAILS_FILE:-pr-details.json}"
@@ -43,12 +48,6 @@ write_report() {
         summary:$summary, findings:$findings, requires_human_review:$requires_human_review,
         duration_seconds:$duration_seconds, reviewed_at:$reviewed_at}' > "$REPORT_OUTPUT"
 }
-
-if [[ -z "$OPENCODE_API_KEY" ]]; then
-    write_report "comment" "No OpenCode API key available; review skipped." '[]' true
-    echo "⚠️  No OPENCODE_API_KEY — skipping automated review"
-    exit 0
-fi
 
 # Build the review prompt from the PR diff
 PROMPT_FILE="$(mktemp)"

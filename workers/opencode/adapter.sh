@@ -82,24 +82,20 @@ report_init
 
 # ---------------------------------------------------------------- environment
 
-# The OpenCode Go API key is stored under OPENCODE_GO_API_KEY in repo secrets;
-# the CLI expects OPENCODE_API_KEY.
-export OPENCODE_API_KEY="${OPENCODE_API_KEY:-${OPENCODE_GO_API_KEY:-}}"
 export OPENCODE_MODEL="${OPENCODE_MODEL:-opencode-go/muse-ember-1.1-free}"
 
-# CRITICAL: opencode auto-detects GitHub auth when a GitHub token is present in
-# the environment and then tries the Copilot provider path, which fails in CI
-# with "the CopilotIntegrationId header does not match the GitHub App that
-# issued this installation access token". Strip every GitHub token from the
-# agent's environment; the CLI authenticates with OPENCODE_API_KEY instead.
+# CRITICAL 1: opencode auto-detects GitHub auth when a GitHub token is present
+# and then takes the Copilot provider path, which fails in CI with
+# "the CopilotIntegrationId header does not match the GitHub App that issued
+# this installation access token". Strip every GitHub token from the agent's
+# environment.
 unset GITHUB_TOKEN GH_TOKEN GITHUB_ACTOR GITHUB_API_URL GITHUB_SERVER_URL GITHUB_GRAPHQL_URL
 
-if [[ -z "$OPENCODE_API_KEY" ]]; then
-    report_append_array "errors" "OPENCODE_API_KEY / OPENCODE_GO_API_KEY is not set"
-    report_finalize "failed" "No OpenCode API key available" "" 0 "" '[]' \
-      '{"commands_run":[],"passed":[],"failed":[],"output":""}' '["OPENCODE_API_KEY missing"]' '[]' 0 '{}'
-    exit 1
-fi
+# CRITICAL 2: an invalid/stale API key makes opencode reject every request
+# ("Error: Invalid credential"). The free models (opencode-go/muse-ember-1.1-free
+# and friends) work without any credential, so the agent runs keyless and no
+# secret is ever exposed to the agent process.
+unset OPENCODE_API_KEY OPENCODE_GO_API_KEY
 
 # Task-supplied environment variables
 while IFS= read -r line; do
