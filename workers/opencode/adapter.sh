@@ -256,7 +256,7 @@ SUMMARY=""
 
 if [[ -n "$CHANGES" ]]; then
     git add -A
-    if ! git commit -q -m "cloud-agent: $TASK_ID
+    if COMMIT_OUTPUT=$(git commit -q -m "cloud-agent: $TASK_ID
 
 Automated implementation by Cloud Agent HQ (OpenCode worker)
 
@@ -268,12 +268,13 @@ Model: $OPENCODE_MODEL
 Changes:
 $(echo "$CHANGES" | sed 's/^/- /')
 
-Verification: ${#VERIFICATION_PASSED[@]} passed, ${#VERIFICATION_FAILED[@]} failed"
-    then
+Verification: ${#VERIFICATION_PASSED[@]} passed, ${#VERIFICATION_FAILED[@]} failed" 2>&1); then
         COMMIT_OK=0
+        [[ -n "$COMMIT_OUTPUT" ]] && echo "$COMMIT_OUTPUT"
     else
         COMMIT_OK=1
-        report_append_array "errors" "git commit failed: $(git log -1 --pretty=%B 2>/dev/null | head -1)"
+        echo "$COMMIT_OUTPUT" | tail -5
+        report_append_array "errors" "git commit failed: $(echo "$COMMIT_OUTPUT" | tr '\n' ' ' | cut -c1-300)"
         echo "::error::git commit failed"
     fi
 else

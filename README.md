@@ -59,8 +59,11 @@ pip install pyyaml jsonschema
 ### 3. Configure Secrets (in Cloud-Agent-HQ repo)
 | Secret | Required For |
 |--------|--------------|
-| `OPENCODE_GO_API_KEY` | OpenCode worker |
 | `CLOUD_AGENT_HQ_PAT` | All workers (target repo access) |
+
+The OpenCode worker needs **no model API key**: it runs a local Ollama model
+(`ollama/qwen3.5-ci:latest`) inside the runner, so the worker costs nothing and
+no model credential is ever handed to the agent.
 | `OPENAI_API_KEY` | Codex (when ready) |
 | `GOOGLE_API_KEY` | Gemini (when ready) |
 | `ANTHROPIC_API_KEY` | Claude Code (when ready) |
@@ -89,7 +92,7 @@ python scripts/dispatch-task.py dispatch Chimthuwu/MyProject "Fix the login bug"
 
 | Worker | Status | CLI | Auth | Notes |
 |--------|--------|-----|------|-------|
-| **OpenCode** | ✅ **Ready** | `opencode` | API Key | Primary verified worker |
+| **OpenCode** | ✅ **Working end to end** | `@opencode/cli` + local Ollama | none needed | Verified: task → agent → branch → PR (`GameVolley#1`) | worker |
 | **Codex CLI** | ⚠️ Placeholder | `codex` | Device Code | Needs OAuth automation |
 | **Gemini CLI** | ⚠️ Placeholder | `gemini` | API Key | Needs CLI install + verify |
 | **Claude Code** | ⚠️ Placeholder | `claude` | OAuth | Needs OAuth automation |
