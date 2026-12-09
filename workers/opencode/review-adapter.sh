@@ -19,7 +19,7 @@ START_TIME=$(date +%s)
 STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 # Review model is deliberately different from the implementer's model.
-export OPENCODE_MODEL="${REVIEW_MODEL:-${OPENCODE_REVIEW_MODEL:-ollama/qwen3.5:4b}}"
+export OPENCODE_MODEL="${REVIEW_MODEL:-${OPENCODE_REVIEW_MODEL:-${OPENCODE_MODEL:-ollama/qwen3.5:4b}}}"
 
 # Same two traps as the worker adapter: strip GitHub tokens (they send opencode
 # down the Copilot auth path) and strip stale API keys ("Invalid credential").
@@ -136,8 +136,13 @@ fi
 rm -f "$MODEL_ERR"
 
 # Extract the first complete JSON object from the model output
-PARSED=$(printf '%s' "$MODEL_TEXT" | python3 -c '
-import json, re, sys
+# The parser lives in a file: an inline "python3 -c '...'" breaks as soon as
+# the script contains a single quote.
+PARSER_FILE="$(mktemp --suffix=.py)"
+cat > "$PARSER_FILE" <<'PYEOF'
+import json
+import sys
+
 text = sys.stdin.read()
 start = text.find("{")
 while start != -1:
@@ -147,17 +152,22 @@ while start != -1:
     for i in range(start, len(text)):
         ch = text[i]
         if in_str:
-            if esc: esc = False
-            elif ch == "\\": esc = True
-            elif ch == '"': in_str = False
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
             continue
-        if ch == '"': in_str = True
-        elif ch == "{": depth += 1
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
         elif ch == "}":
             depth -= 1
             if depth == 0:
                 try:
-                    obj = json.loads(text[start:i+1])
+                    obj = json.loads(text[start:i + 1])
                 except Exception:
                     break
                 if isinstance(obj, dict) and "decision" in obj:
@@ -166,7 +176,10 @@ while start != -1:
                 break
     start = text.find("{", start + 1)
 print("{}")
-')
+PYEOF
+
+PARSED=$(printf '%s' "$MODEL_TEXT" | python3 "$PARSER_FILE")
+rm -f "$PARSER_FILE"
 
 DECISION=$(printf '%s' "$PARSED" | jq -r '.decision // "comment"')
 SUMMARY=$(printf '%s' "$PARSED" | jq -r '.summary // "Automated review completed."')
