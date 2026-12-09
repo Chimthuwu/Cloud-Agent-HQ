@@ -21,13 +21,18 @@ on:
 permissions:
   contents: read
   issues: write
-  actions: read
+  actions: write
 
 jobs:
   validate-and-dispatch:
     name: Validate & Dispatch
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # The task JSON travels as an environment variable so it is never spliced
+      # into JavaScript source (quotes/backticks in the payload used to break
+      # the script and allowed injection into the issue body).
+      TASK_JSON: ${{ github.event.inputs.task_json }}
     steps:
       - name: Checkout Cloud-Agent-HQ
         uses: actions/checkout@v4
@@ -37,11 +42,9 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const taskJson = `${{ github.event.inputs.task_json }}`;
-            console.log('Task JSON received');
-            const task = JSON.parse(taskJson);
-            
-            // Validate required fields
+            const fs = require('fs');
+            const task = JSON.parse(process.env.TASK_JSON);
+
             const required = ["task_id", "repository", "base_branch", "instructions", "worker_profile"];
             for (const field of required) {
               if (!(field in task)) {
@@ -49,25 +52,15 @@ jobs:
                 return;
               }
             }
-            
-            // Output for next steps
+
+            fs.writeFileSync('task-resolved.json', JSON.stringify(task, null, 2));
             core.setOutput('task_id', task.task_id);
             core.setOutput('repository', task.repository);
             core.setOutput('worker_profile', task.worker_profile);
             core.setOutput('base_branch', task.base_branch);
-            core.setOutput('instructions', task.instructions);
-            core.setOutput('timeout_minutes', task.timeout_minutes || 30);
+            core.setOutput('timeout_minutes', String(task.timeout_minutes || 30));
             core.setOutput('reviewer_profile', task.reviewer_profile || 'different');
-            core.setOutput('verification_commands', JSON.stringify(task.verification_commands || []));
-            core.setOutput('environment_vars', JSON.stringify(task.environment_vars || {}));
-            core.setOutput('tool_permissions', JSON.stringify(task.tool_permissions || []));
-            core.setOutput('priority', task.priority || 'normal');
-            core.setOutput('labels', JSON.stringify(task.labels || []));
-            core.setOutput('metadata', JSON.stringify(task.metadata || {}));
-            
-            // Write full task for downstream
-            const fs = require('fs');
-            fs.writeFileSync('task-resolved.json', JSON.stringify(task, null, 2));
+            console.log(`Parsed task ${task.task_id} for ${task.repository} (${task.worker_profile})`);
 
       - name: Create tracking issue
         id: create-issue
@@ -75,37 +68,54 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const taskId = "${{ steps.parse-task.outputs.task_id }}";
-            const repo = "${{ steps.parse-task.outputs.repository }}";
-            const worker = "${{ steps.parse-task.outputs.worker_profile }}";
-            const priority = "${{ steps.parse-task.outputs.priority }}";
-            const labels = JSON.parse("${{ steps.parse-task.outputs.labels }}");
-            
-            const body = `## Cloud Agent Task: ${taskId}
-            
-            **Repository:** ${repo}
-            **Worker:** ${worker}
-            **Base Branch:** ${{ steps.parse-task.outputs.base_branch }}
-            **Priority:** ${priority}
-            **Status:** 🟡 Dispatched
-            
-            ### Instructions
-            ${{ steps.parse-task.outputs.instructions }}
-            
-            ### Verification Commands
-            ${JSON.parse("${{ steps.parse-task.outputs.verification_commands }}").map(c => \`- \${c}\`).join('\n') || 'None specified'}
-            
-            ---
-            *Dispatched from Cloud-Agent-HQ via GitHub Actions*`;
-            
+            const fs = require('fs');
+            const task = JSON.parse(fs.readFileSync('task-resolved.json', 'utf8'));
+            const verification = task.verification_commands || [];
+
+            const wantedLabels = ['cloud-agent-task', task.worker_profile, task.priority || 'normal', ...(task.labels || [])];
+
+            // Create any label that does not exist yet - GitHub rejects issues
+            // carrying an unknown label with a 422.
+            for (const label of wantedLabels) {
+              try {
+                await github.rest.issues.createLabel({
+                  owner: 'Chimthuwu',
+                  repo: 'Cloud-Agent-HQ',
+                  name: label,
+                  color: 'ededed'
+                });
+              } catch (err) {
+                if (err.status !== 422) throw err;
+              }
+            }
+
+            const body = [
+              `## Cloud Agent Task: ${task.task_id}`,
+              '',
+              `**Repository:** ${task.repository}`,
+              `**Worker:** ${task.worker_profile}`,
+              `**Base Branch:** ${task.base_branch}`,
+              `**Priority:** ${task.priority || 'normal'}`,
+              `**Status:** 🟡 Dispatched`,
+              '',
+              '### Instructions',
+              task.instructions,
+              '',
+              '### Verification Commands',
+              verification.length ? verification.map(c => `- ${c}`).join('\n') : 'None specified',
+              '',
+              '---',
+              '*Dispatched from Cloud-Agent-HQ via GitHub Actions*'
+            ].join('\n');
+
             const issue = await github.rest.issues.create({
-              owner: "Chimthuwu",
-              repo: "Cloud-Agent-HQ",
-              title: `[TASK] ${taskId}`,
-              body: body,
-              labels: ["cloud-agent-task", worker, priority, ...labels]
+              owner: 'Chimthuwu',
+              repo: 'Cloud-Agent-HQ',
+              title: `[TASK] ${task.task_id}`,
+              body,
+              labels: wantedLabels
             });
-            
+
             core.setOutput('issue_number', issue.data.number);
 
       - name: Trigger worker workflow
@@ -114,56 +124,46 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const taskId = "${{ steps.parse-task.outputs.task_id }}";
-            const repo = "${{ steps.parse-task.outputs.repository }}";
-            const worker = "${{ steps.parse-task.outputs.worker_profile }}";
-            const workflowFile = "worker-${worker}.yml";
-            
-            // Read the resolved task JSON
             const fs = require('fs');
             const task = JSON.parse(fs.readFileSync('task-resolved.json', 'utf8'));
-            
-            // Add tracking info
+
             task.tracking_issue = ${{ steps.create-issue.outputs.issue_number }};
             task.dispatched_at = new Date().toISOString();
-            task.dispatched_by = "${{ github.actor }}";
-            
-            // Trigger the worker workflow
+            task.dispatched_by = '${{ github.actor }}';
+
+            const workflowFile = `worker-${task.worker_profile}.yml`;
+
             await github.rest.actions.createWorkflowDispatch({
-              owner: "Chimthuwu",
-              repo: "Cloud-Agent-HQ",
+              owner: 'Chimthuwu',
+              repo: 'Cloud-Agent-HQ',
               workflow_id: workflowFile,
-              ref: "main",
+              ref: 'main',
               inputs: {
                 task_json: JSON.stringify(task),
-                task_id: taskId,
-                repository: repo,
-                base_branch: "${{ steps.parse-task.outputs.base_branch }}",
-                timeout_minutes: "${{ steps.parse-task.outputs.timeout_minutes }}",
-                tracking_issue: "${{ steps.create-issue.outputs.issue_number }}"
+                task_id: task.task_id,
+                repository: task.repository,
+                base_branch: task.base_branch,
+                timeout_minutes: String(task.timeout_minutes || 30),
+                tracking_issue: String(${{ steps.create-issue.outputs.issue_number }})
               }
             });
-            
-            console.log(`Triggered ${workflowFile} for task ${taskId}`);
+
+            console.log(`Triggered ${workflowFile} for task ${task.task_id}`);
 
       - name: Update tracking issue with workflow link
         if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/github-script@v7
         with:
           script: |
-            const issueNumber = ${{ steps.create-issue.outputs.issue_number }};
-            const taskId = "${{ steps.parse-task.outputs.task_id }}";
-            const worker = "${{ steps.parse-task.outputs.worker_profile }}";
-            
+            const issueNumber = parseInt('${{ steps.create-issue.outputs.issue_number }}');
+            const taskId = '${{ steps.parse-task.outputs.task_id }}';
+            const worker = '${{ steps.parse-task.outputs.worker_profile }}';
+
             await github.rest.issues.createComment({
-              owner: "Chimthuwu",
-              repo: "Cloud-Agent-HQ",
+              owner: 'Chimthuwu',
+              repo: 'Cloud-Agent-HQ',
               issue_number: issueNumber,
-              body: `✅ **Task dispatched to ${worker} worker**
-            
-            Track progress at: https://github.com/Chimthuwu/Cloud-Agent-HQ/actions
-            
-            Task ID: \`${taskId}\``
+              body: `✅ **Task dispatched to ${worker} worker**\n\nTrack progress at: https://github.com/Chimthuwu/Cloud-Agent-HQ/actions\n\nTask ID: \`${taskId}\``
             });
 
 concurrency:
