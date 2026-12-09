@@ -29,8 +29,10 @@ TIMEOUT_MINUTES=$(jq -r '.timeout_minutes // 30' "$TASK_JSON_FILE")
 START_TIME=$(date +%s)
 STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-REPORT_FILE="$REPORT_OUTPUT"
-WORK_DIR="$WORKSPACE"
+# Resolve both paths to absolute BEFORE changing directory: a relative report
+# path would be written inside the target repository and committed to it.
+REPORT_FILE="$(cd "$(dirname "$REPORT_OUTPUT")" 2>/dev/null && pwd)/$(basename "$REPORT_OUTPUT")" || REPORT_FILE="$REPORT_OUTPUT"
+WORK_DIR="$(cd "$WORKSPACE" 2>/dev/null && pwd)" || WORK_DIR="$WORKSPACE"
 cd "$WORK_DIR" || { echo "Cannot enter workspace $WORK_DIR" >&2; exit 1; }
 
 # ---------------------------------------------------------------- report helpers
@@ -82,7 +84,7 @@ report_init
 
 # ---------------------------------------------------------------- environment
 
-export OPENCODE_MODEL="${OPENCODE_MODEL:-ollama/qwen3.5:4b}"
+export OPENCODE_MODEL="${OPENCODE_MODEL:-ollama/qwen3.5-ci}"
 
 # CRITICAL 1: opencode auto-detects GitHub auth when a GitHub token is present
 # and then takes the Copilot provider path, which fails in CI with
@@ -154,14 +156,22 @@ echo "--- running opencode ---"
 
 # Only pass flags this CLI build actually understands (older builds print the
 # help text and exit 1 on unknown flags).
+OPENCODE_BIN="${OPENCODE_BIN:-opencode}"
 OPENCODE_FLAGS=(--model "$OPENCODE_MODEL" --auto)
-RUN_HELP="$(opencode run --help 2>&1 || true)"
+RUN_HELP="$("$OPENCODE_BIN" run --help 2>&1 || true)"
 if grep -q -- "--archived" <<<"$RUN_HELP"; then
     OPENCODE_FLAGS+=(--archived)
 fi
 
+# On Windows git-bash, $PWD is an MSYS path (/z/...) that the native opencode
+# binary cannot chdir into ("Failed to change directory to /z/..."). Point PWD at
+# the native path before launching the agent.
+if command -v pwd > /dev/null 2>&1 && pwd -W > /dev/null 2>&1; then
+    export PWD="$(pwd -W)"
+fi
+
 set +e
-timeout "${TIMEOUT_MINUTES}m" opencode run "${OPENCODE_FLAGS[@]}" \
+timeout "${TIMEOUT_MINUTES}m" "$OPENCODE_BIN" run "${OPENCODE_FLAGS[@]}" \
     "$PROMPT" >"$OPENCODE_OUTPUT" 2>"$OPENCODE_ERROR"
 OPENCODE_EXIT=$?
 set -e
@@ -201,9 +211,17 @@ report_update_string "verification_results.output" "$VERIFICATION_OUTPUT"
 
 # ---------------------------------------------------------------- commit / push / PR
 
+# Always work on a dedicated branch. Pushing straight to the base branch would
+# bypass review entirely - that is the whole point of the pipeline.
+BRANCH_NAME="cloud-agent/$(printf '%s' "$TASK_ID" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/-$//' | cut -c1-60)"
+CURRENT_BRANCH=$(git branch --show-current)
+if [[ "$CURRENT_BRANCH" != "$BRANCH_NAME" ]]; then
+    git checkout -q -b "$BRANCH_NAME" 2>/dev/null || git checkout -q "$BRANCH_NAME"
+    echo "--- working on branch $BRANCH_NAME (was $CURRENT_BRANCH) ---"
+fi
+
 CHANGES=$(git status --porcelain | awk '{print $2}')
 CHANGES_ARRAY=$(echo "$CHANGES" | jq -R . | jq -s .)
-BRANCH_NAME=$(git branch --show-current)
 PR_NUMBER=0
 PR_URL=""
 FINAL_STATUS="failed"
@@ -228,6 +246,14 @@ Verification: ${#VERIFICATION_PASSED[@]} passed, ${#VERIFICATION_FAILED[@]} fail
 else
     COMMIT_OK=1
     report_append_array "warnings" "Agent made no file changes"
+fi
+
+if [[ $COMMIT_OK -eq 0 ]]; then
+    if [[ "$BRANCH_NAME" == "$BASE_BRANCH" ]]; then
+        report_append_array "errors" "refusing to push directly to the base branch"
+        echo "::error::refusing to push directly to $BASE_BRANCH"
+        COMMIT_OK=1
+    fi
 fi
 
 if [[ $COMMIT_OK -eq 0 ]]; then

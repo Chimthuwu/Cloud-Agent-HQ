@@ -43,8 +43,9 @@ jobs:
       REVIEWER_PROFILE: ${{ github.event.inputs.reviewer_profile }}
       TASK_ID: ${{ github.event.inputs.task_id }}
       # Free local model - no API key, no credential in the runner.
-      OPENCODE_MODEL: ollama/qwen3.5:4b
+      OPENCODE_MODEL: ollama/qwen3.5-ci
       OLLAMA_HOST: http://127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: 32768
       CLOUD_AGENT_HQ_PAT: ${{ secrets.CLOUD_AGENT_HQ_PAT }}
     steps:
       - name: Checkout Cloud-Agent-HQ
@@ -66,12 +67,18 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL https://ollama.com/install.sh | sh
+          # Ollama defaults to a 4k context window; the agent needs far more or
+          # every request fails with "the prompt is longer than the context length".
+          export OLLAMA_CONTEXT_LENGTH=32768
           nohup ollama serve > /tmp/ollama.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:11434/api/tags > /dev/null; then break; fi
             sleep 2
           done
           ollama pull qwen3.5:4b
+          printf 'FROM qwen3.5:4b\nPARAMETER num_ctx 32768\n' > /tmp/Modelfile
+          ollama create qwen3.5-ci -f /tmp/Modelfile
+          ollama list
 
       - name: Fetch PR details
         id: pr-details
