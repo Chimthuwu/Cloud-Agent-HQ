@@ -113,13 +113,20 @@ jobs:
           # oddly formatted instruction files break the heredoc output parsing.
           OUT="${{ github.workspace }}/repo-instructions.txt"
           : > "$OUT"
+          TOTAL=0
+          MAX_TOTAL=6000
           for file in AGENTS.md CLAUDE.md README.md TODO.md todo.md docs/ARCHITECTURE.md; do
             if [ -f "$file" ]; then
               {
                 echo ""
                 echo "=== $file ==="
-                cat "$file"
+                # Cap each file: the agent's prompt must fit the model's context.
+                head -c 2000 "$file"
               } >> "$OUT"
+              TOTAL=$((TOTAL + 2000))
+              if [ "$TOTAL" -ge "$MAX_TOTAL" ]; then
+                break
+              fi
             fi
           done
           echo "instructions-bytes=$(wc -c < "$OUT")"
