@@ -58,7 +58,7 @@ jobs:
 
       - name: Install OpenCode
         if: env.REVIEWER_PROFILE == 'opencode'
-        run: npm install -g opencode-ai@latest
+        run: npm install -g @opencode/cli@latest
 
       - name: Fetch PR details
         id: pr-details

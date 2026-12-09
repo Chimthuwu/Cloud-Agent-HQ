@@ -8,7 +8,7 @@ workers:
     description: "OpenCode AI coding agent - primary worker for Cloud Agent HQ"
     cli: "opencode"
     version_requirement: ">=2.3.0"
-    install_command: "npm install -g opencode-ai@latest"
+    install_command: "npm install -g @opencode/cli@latest"
     auth_method: "api_key"
     auth_env_var: "OPENCODE_GO_API_KEY"
     config_file: "workers/opencode/config.yaml"

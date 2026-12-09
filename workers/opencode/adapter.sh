@@ -114,7 +114,12 @@ echo "Model:     $OPENCODE_MODEL"
 
 # ---------------------------------------------------------------- prompt
 
-REPO_INSTRUCTIONS="${REPO_INSTRUCTIONS:-}"
+REPO_INSTRUCTIONS=""
+if [[ -n "${REPO_INSTRUCTIONS_FILE:-}" && -f "$REPO_INSTRUCTIONS_FILE" ]]; then
+    REPO_INSTRUCTIONS=$(cat "$REPO_INSTRUCTIONS_FILE")
+elif [[ -n "${REPO_INSTRUCTIONS:-}" ]]; then
+    REPO_INSTRUCTIONS="$REPO_INSTRUCTIONS"
+fi
 PROMPT_FILE="$(mktemp)"
 cat > "$PROMPT_FILE" <<EOF
 You are a coding agent working inside the checked-out repository at $(pwd).
@@ -150,11 +155,17 @@ OPENCODE_OUTPUT="$(mktemp)"
 OPENCODE_ERROR="$(mktemp)"
 
 echo "--- running opencode ---"
+
+# Only pass flags this CLI build actually understands (older builds print the
+# help text and exit 1 on unknown flags).
+OPENCODE_FLAGS=(--model "$OPENCODE_MODEL" --auto)
+RUN_HELP="$(opencode run --help 2>&1 || true)"
+if grep -q -- "--archived" <<<"$RUN_HELP"; then
+    OPENCODE_FLAGS+=(--archived)
+fi
+
 set +e
-timeout "${TIMEOUT_MINUTES}m" opencode run \
-    --model "$OPENCODE_MODEL" \
-    --auto \
-    --archived \
+timeout "${TIMEOUT_MINUTES}m" opencode run "${OPENCODE_FLAGS[@]}" \
     "$PROMPT" >"$OPENCODE_OUTPUT" 2>"$OPENCODE_ERROR"
 OPENCODE_EXIT=$?
 set -e

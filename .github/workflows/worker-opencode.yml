@@ -70,7 +70,7 @@ jobs:
           node-version: "22"
 
       - name: Install OpenCode
-        run: npm install -g opencode-ai@latest
+        run: npm install -g @opencode/cli@latest
 
       - name: Verify OpenCode installation
         run: |
@@ -114,25 +114,28 @@ jobs:
           echo "BRANCH_NAME=$BRANCH_NAME" >> $GITHUB_ENV
 
       - name: Read repository instructions
-        id: read-instructions
         working-directory: target-repo
         run: |
-          INSTRUCTIONS=""
+          # Written to a file rather than a multi-line step output: long or
+          # oddly formatted instruction files break the heredoc output parsing.
+          OUT="${{ github.workspace }}/repo-instructions.txt"
+          : > "$OUT"
           for file in AGENTS.md CLAUDE.md README.md TODO.md todo.md docs/ARCHITECTURE.md; do
             if [ -f "$file" ]; then
-              INSTRUCTIONS+=$'\n\n'"=== $file ==="$'\n'
-              INSTRUCTIONS+=$(cat "$file")
+              {
+                echo ""
+                echo "=== $file ==="
+                cat "$file"
+              } >> "$OUT"
             fi
           done
-          echo "instructions<<EOF" >> $GITHUB_OUTPUT
-          echo "$INSTRUCTIONS" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          echo "instructions-bytes=$(wc -c < "$OUT")"
 
       - name: Run OpenCode adapter
         id: opencode
         working-directory: target-repo
         env:
-          REPO_INSTRUCTIONS: ${{ steps.read-instructions.outputs.instructions }}
+          REPO_INSTRUCTIONS_FILE: ${{ github.workspace }}/repo-instructions.txt
           TASK_ID: ${{ github.event.inputs.task_id }}
           BRANCH_NAME: ${{ env.BRANCH_NAME }}
         run: |

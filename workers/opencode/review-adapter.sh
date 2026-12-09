@@ -105,9 +105,15 @@ echo "Model: $OPENCODE_MODEL"
 # the diff has already been fetched with gh.
 unset GITHUB_TOKEN GH_TOKEN GITHUB_ACTOR GITHUB_API_URL GITHUB_SERVER_URL GITHUB_GRAPHQL_URL
 
+OPENCODE_FLAGS=(--model "$OPENCODE_MODEL" --auto)
+RUN_HELP="$(opencode run --help 2>&1 || true)"
+if grep -q -- "--archived" <<<"$RUN_HELP"; then
+    OPENCODE_FLAGS+=(--archived)
+fi
+
 MODEL_RAW=$(mktemp)
 set +e
-timeout 20m opencode run --model "$OPENCODE_MODEL" --auto --archived "$PROMPT" > "$MODEL_RAW" 2>/dev/null
+timeout 20m opencode run "${OPENCODE_FLAGS[@]}" "$PROMPT" > "$MODEL_RAW" 2>/dev/null
 MODEL_EXIT=$?
 set -e
 
