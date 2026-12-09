@@ -7,6 +7,11 @@ on:
         description: "Task contract JSON"
         required: true
         type: string
+      task_id:
+        description: "Short task ID (used for the concurrency group)"
+        required: false
+        type: string
+        default: "manual"
       dry_run:
         description: "Validate only, don't dispatch"
         required: false
@@ -162,5 +167,7 @@ jobs:
             });
 
 concurrency:
-  group: cloud-agent-dispatch-${{ github.event.inputs.task_json }}
+  # NOTE: GitHub rejects concurrency group names of 400 characters or more,
+  # so this must use the short task_id, never the full task JSON.
+  group: cloud-agent-dispatch-${{ github.event.inputs.task_id }}
   cancel-in-progress: false

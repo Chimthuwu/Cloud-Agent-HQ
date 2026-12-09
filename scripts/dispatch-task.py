@@ -167,6 +167,7 @@ class CloudAgentHQ:
             f"/repos/{self.hq_repo}/actions/workflows/dispatch-task.yml/dispatches",
             "-f", f"ref=main",
             "-f", f"inputs[task_json]={task_json}",
+            "-f", f"inputs[task_id]={task['task_id']}",
             "-f", f"inputs[dry_run]=false"
         ]
         
