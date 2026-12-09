@@ -65,7 +65,7 @@ You are an independent code reviewer. You did NOT write this code.
 Review pull request #$PR_NUMBER in $REPOSITORY.
 
 ## Diff
-$(head -c 60000 "$DIFF_FILE")
+$(head -c 8000 "$DIFF_FILE")
 
 ## Original task
 $(jq -r '.body // "unknown"' "$PR_DETAILS_FILE" 2>/dev/null | head -c 2000)
@@ -112,7 +112,7 @@ fi
 
 MODEL_RAW=$(mktemp)
 set +e
-timeout 20m opencode run "${OPENCODE_FLAGS[@]}" "$PROMPT" > "$MODEL_RAW" 2>/dev/null
+timeout 25m opencode run "${OPENCODE_FLAGS[@]}" "$PROMPT" > "$MODEL_RAW" 2>/dev/null
 MODEL_EXIT=$?
 set -e
 
